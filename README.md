@@ -2,7 +2,7 @@
 
 一个给 Windows 用的**低延迟文字转语音（TTS）小工具**：输入文字，选择音色，把声音直接送进指定声卡（例如 VB-Audio Virtual Cable），在游戏、语音软件或直播里当“嘴替”。
 
-界面用 Python + Tkinter 编写，不依赖 ffmpeg、不下载语音模型，装完依赖即可运行，整个程序目录拷走就能用。
+界面用 Python + Tkinter 编写，核心 TTS 不依赖 ffmpeg 或本地语音模型，装完依赖即可运行；另外可选接入本地 RVC 整句变声（见“RVC 变声”章节）。整个程序目录拷走就能用。
 
 ![界面预览](docs/screenshot.png)
 
@@ -17,7 +17,7 @@
 | 3. 自定义音色 | 中文音色库 + 音调 / 语速 / 音量微调 + 自定义音色 ID + 可保存 / 删除的音色预设 |
 | 4. 低延迟 | 启动即预热 WebSocket 长连接；音频边收边解码边播放；60 ms 起播缓冲；实测热连接首音约 **0.2–0.5 秒** |
 | 5. 图形界面 | 深色 Tkinter 对话式界面：`Enter` 发送并自动朗读，`Shift+Enter` 换行，`Esc` 停止 |
-| 6. 轻量 / 可移植 | 无模型、无 ffmpeg、无数据库；配置和缓存都在程序目录 `data/`；依赖约 30–50 MB；不写注册表 |
+| 6. 轻量 / 可移植 | 核心 TTS 无模型、无 ffmpeg、无数据库；RVC 为可选外置服务；配置和缓存都在程序目录 `data/`；依赖约 30–50 MB；不写注册表 |
 
 另外支持：
 
@@ -189,57 +189,27 @@ Edge 共 322 个音色，中文 14 个。除了直接选，还可以：
 
 ---
 
-## 想要“曼波”音色怎么办？
+## RVC 变声（整句模式）
 
-“曼波”是网络梗里的萝莉/高速说话声线，Edge 并没有一个叫“曼波”的官方音色，所以要分目标：
+本程序内置 RVC 客户端，通过本地 **rvc-python HTTP API** 调用；RVC 运行在独立 Python 3.10 环境，不打包进 exe。每次消息先完整合成 TTS，再整句变声，最后播放，适合音质优先、能接受秒级延迟的场景。
 
-### 方案 A：近似效果（零新增依赖，已内置）
+### 1. 安装 RVC 服务（CPU 版）
 
-在“音色预设”里选 **“曼波 · 活泼萝莉（近似）”**。它的参数是：
-
-- 音色：`zh-CN-XiaoyiNeural`（晓伊，本来就有活泼/动画感）
-- 语速：`+10%`
-- 音调：`+12Hz`
-
-这是最轻、延迟最低的做法，但**不是原声复刻**，只是接近“年轻、偏萝莉、语速快”的感觉。可以在这个预设基础上继续调音调/语速，找到自己喜欢的“曼波味”。
-
-### 方案 B：RVC 变声（还原度高，推荐）
-
-想真正接近原声，需要 RVC 模型（网上有“曼波萝莉”这类 48K 模型，例如 [妙音 RVC 模型页](https://miaoyin.store/102240.html)）。推荐用外部实时变声器，不必把几 GB 的模型塞进本程序：
-
-1. 准备两个虚拟声卡（VB-Cable A+B，或 VoiceMeeter）。
-2. 本程序输出到 `CABLE-A Input`。
-3. RVC 实时变声器（如 w-okada voice-changer）输入选 `CABLE-A Output`，加载曼波 `.pth` + `.index`，输出选 `CABLE-B Input`。
-4. 游戏/语音软件的麦克风选 `CABLE-B Output`。
-
-这样本程序仍然只负责“低延迟 TTS”，RVC 负责音色。代价是额外 **100–300 ms** 延迟（有 GPU 更好），并且模型通常只适合个人娱乐使用。
-
-### 方案 B2：本程序内置的 RVC 整句模式（已实现）
-
-现在的程序已经内置了 RVC 客户端，走的是 **rvc-python 的本地 HTTP API**，不把 torch/fairseq 打进主程序，因此：
-
-- 主程序仍然是 Python 3.13 + 轻量依赖；
-- RVC 跑在独立的 Python 3.10 环境里；
-- 每次消息先完整合成 TTS，再整句变声，最后播放（**整句高质量，不是流式**）。
-
-#### 1. 安装 RVC 服务（CPU 版）
-
-RVC 的依赖通常不支持 Python 3.13，建议用 conda 单独建环境：
+RVC 依赖通常不支持 Python 3.13，建议用 conda 单独建环境：
 
 ```powershell
 conda create -n rvc python=3.10 -y
 conda activate rvc
 
-# 先装 CPU 版 torch，避免 pip 默认拉 CUDA 大包
 pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 pip install rvc-python
 ```
 
-> Windows 上 `fairseq` 有时需要编译。如果 `pip install rvc-python` 失败，可以先装好 Visual C++ Build Tools，或者改用带完整环境的 RVC 一键包；本程序只要求服务端兼容 rvc-python 的 `/convert`、`/models`、`/params` 接口。
+> Windows 上 `fairseq` 有时需要编译，可以先装 Visual C++ Build Tools。本程序只要求服务端兼容 rvc-python 的 `/convert`、`/models`、`/params` 接口。
 
-#### 2. 放入曼波模型
+### 2. 曼波模型
 
-程序使用的是免费的 **待兼诗歌剧（マチカネタンホイザ，网络昵称“曼波”）** RVC 模型，来自 MIT 许可的 [TLME/RVC-Umamusume](https://huggingface.co/TLME/RVC-Umamusume)（国内可用镜像：[hf-mirror](https://hf-mirror.com/TLME/RVC-Umamusume)）：
+程序使用免费的 **待兼诗歌剧（マチカネタンホイザ，网络昵称“曼波”）** RVC 模型，来自 MIT 许可的 [TLME/RVC-Umamusume](https://huggingface.co/TLME/RVC-Umamusume)（国内镜像：[hf-mirror](https://hf-mirror.com/TLME/RVC-Umamusume)）：
 
 ```text
 D:\rvc\rvc_models\mambo\
@@ -249,9 +219,9 @@ D:\rvc\rvc_models\mambo\
 
 模型文件夹名 `mambo` 就是程序里显示的模型名；`.pth` 和 `.index` 的文件名不必和文件夹同名。角色音色仅建议用于个人娱乐/合法创作，不要用于冒充或商业误导。
 
-#### 3. 启动 RVC API
+### 3. 启动 RVC API
 
-项目根目录已经附带 `start_rvc.bat`，双击即可。它等价于：
+项目根目录附带 `start_rvc.bat`，双击即可。它等价于：
 
 ```bat
 set TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1
@@ -259,11 +229,11 @@ cd /d D:\rvc
 D:\rvc\env\python.exe -m rvc_python api -p 5050 -md D:\rvc\rvc_models -de cpu:0 -me rmvpe -pm mambo
 ```
 
-> **`TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1` 不能省。** PyTorch 2.6+ 默认 `weights_only=True`，fairseq 加载 HuBERT 时会报 `'tuple' object has no attribute 'dtype'`；这个环境变量让它按旧行为加载。模型是本地可信文件，所以可以这样设置。
+> **`TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1` 不能省。** PyTorch 2.6+ 默认 `weights_only=True`，fairseq 加载 HuBERT 时会报 `'tuple' object has no attribute 'dtype'`；这个环境变量让它按旧行为加载。模型是本地可信文件，可以这样设置。
 
 默认地址为 `http://127.0.0.1:5050`。
 
-#### 4. 在本程序里启用
+### 4. 在程序中启用
 
 1. 右侧“**RVC 变声**”点“设置…”。
 2. 服务地址填 `http://127.0.0.1:5050`。
@@ -271,9 +241,9 @@ D:\rvc\env\python.exe -m rvc_python api -p 5050 -md D:\rvc\rvc_models -de cpu:0 
 4. 勾选“启用 RVC 整句变声”，保存。
 5. 发送消息后状态栏会依次显示“合成中…”→“RVC 变声中…”→“播放中…”。
 
-#### CPU 模式延迟
+### 5. 延迟与配置
 
-整句模式本来就不是低延迟路线，再叠加 CPU 推理。实测（本机 CPU）：
+整句模式不是低延迟路线，再叠加 CPU 推理。实测（本机 CPU）：
 
 - 3.9 秒语音，首次转换约 **24 秒**（包含 HuBERT/RMVPE 首次加载）；
 - 模型加载后的 1.7 秒语音，端到端首音约 **3.7 秒**。
@@ -284,9 +254,7 @@ D:\rvc\env\python.exe -m rvc_python api -p 5050 -md D:\rvc\rvc_models -de cpu:0 
 | 5–10 秒 | 约 10–40 秒 |
 | 更长 | 可能几分钟 |
 
-具体取决于 CPU、模型和 F0 方法（`rmvpe` 比 `harvest` 快）。程序对 RVC 模式限制在 **1000 字以内**，并允许按“停止”打断等待。若你以后换 NVIDIA GPU，同一套接口可以继续用，只是把服务端 torch 换成 CUDA 版。
-
-#### 相关配置
+具体取决于 CPU、模型和 F0 方法（`rmvpe` 比 `harvest` 快）。程序对 RVC 模式限制在 **1000 字以内**，并允许按“停止”打断等待。
 
 ```json
 "rvc_enabled": false,
@@ -298,20 +266,6 @@ D:\rvc\env\python.exe -m rvc_python api -p 5050 -md D:\rvc\rvc_models -de cpu:0 
 ```
 
 `rvc_pitch` 单位是半音（−24～+24），`rvc_index_rate` 是 0～1 的检索率。
-
-### 方案 C：GPT-SoVITS / 云端曼波音色
-
-- **GPT-SoVITS** 可以用曼波素材训练/微调，音质最好，但模型和运行环境通常要几个 GB，推荐 Python 3.10 + GPU；可以把它做成 localhost API，再由本程序调用。
-- **Fish Audio** 等平台已有“曼波”音色（例如 [Fish Audio 曼波](https://fishaudio.org/zh/voices/voice-c9e0ff720233)），走 API 最快，但需要联网、API Key，可能产生费用，音色授权也要自己确认。
-
-### 如果要进一步集成
-
-- 方案 A 已经内置，直接用。
-- 方案 B2 的 RVC 整句客户端也已经内置，按上面的步骤启动服务/放入模型即可。
-- 目前内置的是“整句”模式；如果以后要低延迟流式 RVC，需要把 RVC 服务改成按块返回 PCM，改造成本较高，且 CPU 基本不可行。
-- 如果你有具体的 `.pth`/`.index` 模型、GPT-SoVITS API 地址，或者愿意用 Fish Audio，可以再按对应接口增加引擎。
-
-> 曼波音色涉及角色/声优的声音权益，建议只用于个人娱乐和合法创作，不要用于冒充或商业误导。
 
 ---
 
@@ -474,7 +428,7 @@ sounddevice==0.5.6
 
 ## 可移植性
 
-- 纯 Python，无 C 编译、无模型下载、无 ffmpeg。
+- 核心 TTS 是纯 Python，无 C 编译、无模型下载、无 ffmpeg；RVC 变声为可选外置环境，需要单独安装 torch/fairseq 和模型。
 - `sounddevice` 和 `miniaudio` 的 wheel 自带 PortAudio / MP3 解码库。
 - 所有状态都在程序目录 `data/`，不写注册表、不写用户目录；如果程序目录不可写（例如放在 `Program Files`），配置会自动退回到 `%LOCALAPPDATA%\MouthSubstitute`。
 - 换电脑：拷贝源码目录（不必带 `.venv`）→ 在新机器装 Python → 运行 `install.bat`。
@@ -499,7 +453,8 @@ sounddevice==0.5.6
 - 依赖 Edge 语音服务的协议；服务策略变化时可能失效。`requirements.txt` 固定了 `edge-tts==7.3.1`，服务升级时可尝试更新该依赖并同步 `edge_engine.py`。
 - 输出为 24 kHz 单声道 MP3，适合人声、游戏语音和直播，不适合音乐制作。
 - 目前只针对 Windows（WASAPI / MME / DirectSound）测试，macOS / Linux 未验证。
-- 音色是“选择 + 音调 / 语速 / 音量”的自定义，不是声音克隆；克隆需要本地大模型，和轻量化目标冲突。
+- 基础音色是“选择 + 音调 / 语速 / 音量”的自定义，不是声音克隆；曼波音色由可选的 RVC 整句模式提供，需要额外的本地 RVC 环境和模型。
+- RVC 整句模式不入 exe，CPU 推理通常是秒级到十几秒级，不适合要求 1 秒内首音的场景。
 
 ---
 
